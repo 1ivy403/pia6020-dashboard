@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PIA6020 动态数据分析看板（增强版）</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #f6f8fc;
+      --card: #ffffff;
+      --line: #e5e7eb;
+      --text: #111827;
+      --sub: #6b7280;
+      --brand: #2563eb;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --bad: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 18px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .title { margin: 0 0 6px; font-size: 20px; font-weight: 700; }
+    .sub { margin: 0; color: var(--sub); font-size: 13px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+    .input, .sel {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 14px;
+      background: #fff;
+    }
+    .input { min-width: 260px; }
+    .sel { min-width: 120px; }
+    .btn {
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 14px;
+      background: var(--brand);
+      color: #fff;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .btn.ghost {
+      background: #fff;
+      border: 1px solid var(--brand);
+      color: var(--brand);
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 10px;
+    }
+    .kpi {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px;
+      background: #fff;
+    }
+    .kpi .k { color: var(--sub); font-size: 12px; }
+    .kpi .v { font-size: 20px; font-weight: 700; margin-top: 4px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+    canvas { width: 100% !important; height: 300px !important; }
+    .status-ok { color: var(--ok); }
+    .status-warn { color: var(--warn); }
+    .status-bad { color: var(--bad); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 8px 6px; }
+    th { background: #fafafa; position: sticky; top: 0; z-index: 1; }
+    .scroll { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+    .tag {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 12px;
+      border: 1px solid var(--line);
+      background: #fff;
+      margin-right: 6px;
+    }
+    @media (max-width: 980px) {
+      .kpis { grid-template-columns: repeat(2, 1fr); }
+      .grid2, .grid3 { grid-template-columns: 1fr; }
+      .input { width: 100%; min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1 class="title">PIA6020 动态数据分析看板（增强版）</h1>
+      <p class="sub">保留原框架 + 新数据结构：样本清洗、信度、H1/H2/H3方法输出、固定坐标轴。</p>
+      <div class="row">
+        <input id="sheetInput" class="input" value="1HRyYlPw6irYvmHh1OsrZv7dAvqqiLusqd-4zD4i5CSo" />
+        <input id="gidInput" class="input" value="0" style="min-width:80px; width:80px;" />
+        <button id="btnLoad" class="btn">加载数据</button>
+        <button id="btnAuto" class="btn ghost">开启自动刷新(60s)</button>
+        <span id="status" class="sub">尚未加载</span>
+      </div>
+      <div class="row">
+        <span class="tag">清洗规则</span>
+        <label class="sub"><input type="checkbox" id="ruleCompleted"> 仅保留 flowStatus=completed</label>
+        <label class="sub"><input type="checkbox" id="ruleCart8"> 仅保留选满8件</label>
+        <label class="sub">时长(秒)：<input id="minDur" class="sel" type="number" value="" placeholder="最小" style="width:72px;"> - <input id="maxDur" class="sel" type="number" value="" placeholder="最大" style="width:78px;"></label>
+        <label class="sub"><input type="checkbox" id="ruleDedup"> participantId 去重(保留最新)</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="kpis">
+        <div class="kpi"><div class="k">原始记录数</div><div class="v" id="kRaw">-</div></div>
+        <div class="kpi"><div class="k">清洗后样本数</div><div class="v" id="kClean">-</div></div>
+        <div class="kpi"><div class="k">完成率</div><div class="v" id="kCompRate">-</div></div>
+        <div class="kpi"><div class="k">lowCount 均值</div><div class="v" id="kLow">-</div></div>
+        <div class="kpi"><div class="k">ratio 均值</div><div class="v" id="kRatio">-</div></div>
+        <div class="kpi"><div class="k">duration 均值(秒)</div><div class="v" id="kDur">-</div></div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card"><canvas id="cGroup"></canvas></div>
+      <div class="card"><canvas id="cStatus"></canvas></div>
+    </div>
+    <div class="grid3">
+      <div class="card"><canvas id="cLow"></canvas></div>
+      <div class="card"><canvas id="cRatio"></canvas></div>
+      <div class="card"><canvas id="cDur"></canvas></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><canvas id="cTagged"></canvas></div>
+      <div class="card"><canvas id="cPostOverall"></canvas></div>
+    </div>
+
+    <div class="card">
+      <h3 class="title" style="font-size:18px;">数据质检面板</h3>
+      <div class="row">
+        <span class="tag">剔除原因统计</span>
+      </div>
+      <div class="scroll">
+        <table id="tblQuality">
+          <thead><tr><th>原因</th><th>数量</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 class="title" style="font-size:18px;">描述统计（H1/H2/H3可直接引用）</h3>
+      <div class="scroll">
+        <table id="tblDesc">
+          <thead>
+            <tr>
+              <th>组别</th><th>n</th><th>lowCount 均值</th><th>ratio 均值</th><th>duration 均值</th><th>taggedLowChosen 均值</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 class="title" style="font-size:18px;">方法输出块（推断统计建议）</h3>
+      <div class="scroll">
+        <table id="tblMethod">
+          <thead><tr><th>问题</th><th>指标</th><th>结果</th><th>解释</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="sub" style="margin-top:8px;">注：网页端提供“快速结果”。正式论文请在 R/SPSS 复核 p 值、稳健标准误与CI。</p>
+    </div>
+  </div>
+
+  <script>
+    const charts = {};
+    let timer = null;
+
+    const toNum = v => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+    const mean = arr => {
+      const x = arr.filter(v => Number.isFinite(v));
+      if (!x.length) return null;
+      return x.reduce((a, b) => a + b, 0) / x.length;
+    };
+    const variance = arr => {
+      const x = arr.filter(v => Number.isFinite(v));
+      if (x.length < 2) return null;
+      const m = mean(x);
+      return x.reduce((s, v) => s + (v - m) * (v - m), 0) / (x.length - 1);
+    };
+    const sd = arr => {
+      const v = variance(arr);
+      return v == null ? null : Math.sqrt(v);
+    };
+    const fmt = (v, d = 2) => v == null ? '-' : Number(v).toFixed(d);
+
+    function parseSheetInput(input) {
+      const t = input.trim();
+      if (t.includes('/spreadsheets/d/')) {
+        const m = t.match(/\/spreadsheets\/d\/([^/]+)/);
+        return m ? m[1] : t;
+      }
+      return t;
+    }
+
+    function parseGviz(text) {
+      const m = text.match(/google\.visualization\.Query\.setResponse\(([\s\S]+)\);/);
+      if (!m) throw new Error('GViz 响应解析失败');
+      return JSON.parse(m[1]);
+    }
+
+    function loadRowsByScript(url) {
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('脚本注入超时，请检查表格是否“知道链接的任何人可查看”')), 12000);
+        window.google = window.google || {};
+        window.google.visualization = window.google.visualization || {};
+        window.google.visualization.Query = window.google.visualization.Query || {};
+        window.google.visualization.Query.setResponse = (resp) => {
+          clearTimeout(timeout);
+          if (!resp || !resp.table) return reject(new Error('GViz 返回为空'));
+          resolve(resp);
+        };
+        const s = document.createElement('script');
+        s.src = url + `&_t=${Date.now()}`;
+        s.async = true;
+        s.onerror = () => {
+          clearTimeout(timeout);
+          reject(new Error('脚本加载失败，请检查网络或权限'));
+        };
+        document.body.appendChild(s);
+      });
+    }
+
+    async function loadRows(sheetId, gid) {
+      const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?gid=${gid}&tqx=out:json`;
+      let json;
+      try {
+        const res = await fetch(url, { credentials: 'include' });
+        const txt = await res.text();
+        json = parseGviz(txt);
+      } catch (_) {
+        json = await loadRowsByScript(url);
+      }
+      const cols = json.table.cols.map(c => c.label || c.id || '');
+      const rows = (json.table.rows || []).map(r => {
+        const o = {};
+        cols.forEach((c, i) => {
+          const v = (r.c && r.c[i]) ? r.c[i].v : '';
+          o[c] = v == null ? '' : String(v);
+        });
+        return o;
+      });
+      return rows;
+    }
+
+    function countBy(arr, fn) {
+      const m = {};
+      arr.forEach(x => {
+        const k = fn(x) || 'unknown';
+        m[k] = (m[k] || 0) + 1;
+      });
+      return m;
+    }
+
+    function dedupByParticipant(rows) {
+      const map = new Map();
+      rows.forEach(r => {
+        const id = (r.participantId || '').trim();
+        if (!id) return;
+        const prev = map.get(id);
+        const t = Date.parse(r.time || '') || 0;
+        const tp = prev ? (Date.parse(prev.time || '') || 0) : -1;
+        if (!prev || t >= tp) map.set(id, r);
+      });
+      return Array.from(map.values());
+    }
+
+    function cleanRows(rows) {
+      const reasons = {};
+      const addReason = k => reasons[k] = (reasons[k] || 0) + 1;
+
+      const ruleCompleted = document.getElementById('ruleCompleted').checked;
+      const ruleCart8 = document.getElementById('ruleCart8').checked;
+      const ruleDedup = document.getElementById('ruleDedup').checked;
+      const minDurRaw = document.getElementById('minDur').value.trim();
+      const maxDurRaw = document.getElementById('maxDur').value.trim();
+      const minDur = minDurRaw === '' ? null : Number(minDurRaw);
+      const maxDur = maxDurRaw === '' ? null : Number(maxDurRaw);
+
+      let x = [...rows];
+      if (ruleDedup) x = dedupByParticipant(x);
+
+      const kept = [];
+      x.forEach(r => {
+        if (ruleCompleted && (r.flowStatus || '').toLowerCase() !== 'completed') return addReason('flowStatus 非 completed');
+        const dur = toNum(r.exp_duration);
+        if (minDur != null || maxDur != null) {
+          if (dur == null) return addReason('duration 缺失');
+          if (minDur != null && dur < minDur) return addReason(`duration < ${minDur}s`);
+          if (maxDur != null && dur > maxDur) return addReason(`duration > ${maxDur}s`);
+        }
+        if (ruleCart8) {
+          try {
+            const c = JSON.parse(r.exp_cart || '[]');
+            if (!Array.isArray(c) || c.length !== 8) return addReason('exp_cart 非8件');
+          } catch (_) {
+            return addReason('exp_cart JSON 解析失败');
+          }
+        }
+        kept.push(r);
+      });
+      return { kept, reasons };
+    }
+
+    function cronbachAlpha(matrix) {
+      // matrix: [[item1,item2,...], ...]
+      const valid = matrix.filter(row => row.every(v => Number.isFinite(v)));
+      if (valid.length < 2) return null;
+      const k = valid[0].length;
+      if (k < 2) return null;
+      const itemVars = [];
+      for (let j = 0; j < k; j++) {
+        itemVars.push(variance(valid.map(r => r[j])) || 0);
+      }
+      const totalScores = valid.map(r => r.reduce((a, b) => a + b, 0));
+      const totalVar = variance(totalScores);
+      if (!totalVar || totalVar <= 0) return null;
+      const sumItemVar = itemVars.reduce((a, b) => a + b, 0);
+      return (k / (k - 1)) * (1 - sumItemVar / totalVar);
+    }
+
+    function buildConstruct(r) {
+      const gv = (key) => toNum(r[key]);
+      const control = (r.post_version || '').toLowerCase() === 'control';
+      const carbonAttention = gv('post_q1');
+      const normAttention = control ? null : gv('post_q2');
+      const carbonImpact = control ? gv('post_q3') : gv('post_q5');
+      const normImpact = control ? null : gv('post_q6');
+      const envMotive = control ? gv('post_q5') : gv('post_q8');
+      const socialNormMotive = mean(control
+        ? [gv('post_q6'), gv('post_q7'), gv('post_q8'), gv('post_q10'), gv('post_q11'), gv('post_q13'), gv('post_q14'), gv('post_q15'), gv('post_q16')]
+        : [gv('post_q9'), gv('post_q10'), gv('post_q11'), gv('post_q13'), gv('post_q14'), gv('post_q16'), gv('post_q17'), gv('post_q18'), gv('post_q19')]
+      );
+      return { carbonAttention, normAttention, carbonImpact, normImpact, envMotive, socialNormMotive };
+    }
+
+    function groupStats(rows, group) {
+      const s = rows.filter(r => r.group === group);
+      return {
+        n: s.length,
+        low: mean(s.map(r => toNum(r.exp_lowCount))),
+        ratio: mean(s.map(r => toNum(r.exp_ratio))),
+        duration: mean(s.map(r => toNum(r.exp_duration))),
+        tagged: mean(s.map(r => toNum(r.exp_taggedLowChosen)))
+      };
+    }
+
+    function anovaOneWay(groupsArrays) {
+      const arrays = groupsArrays.filter(a => a.length > 0);
+      const k = arrays.length;
+      const n = arrays.reduce((s, a) => s + a.length, 0);
+      if (k < 2 || n <= k) return null;
+      const grand = mean(arrays.flat());
+      let ssb = 0, ssw = 0;
+      arrays.forEach(a => {
+        const m = mean(a);
+        ssb += a.length * (m - grand) * (m - grand);
+        a.forEach(v => { ssw += (v - m) * (v - m); });
+      });
+      const dfb = k - 1, dfw = n - k;
+      const msb = ssb / dfb, msw = ssw / dfw;
+      const F = msw > 0 ? msb / msw : null;
+      const eta2 = (ssb + ssw) > 0 ? ssb / (ssb + ssw) : null;
+      return { F, dfb, dfw, eta2 };
+    }
+
+    function cohenD(a, b) {
+      const x = a.filter(Number.isFinite), y = b.filter(Number.isFinite);
+      if (x.length < 2 || y.length < 2) return null;
+      const mx = mean(x), my = mean(y);
+      const vx = variance(x), vy = variance(y);
+      const sp = Math.sqrt(((x.length - 1) * vx + (y.length - 1) * vy) / (x.length + y.length - 2));
+      if (!sp) return null;
+      return (mx - my) / sp;
+    }
+
+    function linReg(y, x) {
+      const pts = y.map((yy, i) => [yy, x[i]]).filter(([yy, xx]) => Number.isFinite(yy) && Number.isFinite(xx));
+      if (pts.length < 3) return null;
+      const ys = pts.map(p => p[0]), xs = pts.map(p => p[1]);
+      const mx = mean(xs), my = mean(ys);
+      let num = 0, den = 0;
+      xs.forEach((v, i) => { num += (v - mx) * (ys[i] - my); den += (v - mx) * (v - mx); });
+      if (!den) return null;
+      const b1 = num / den;
+      const b0 = my - b1 * mx;
+      const yhat = xs.map(v => b0 + b1 * v);
+      const ssRes = ys.reduce((s, v, i) => s + (v - yhat[i]) ** 2, 0);
+      const ssTot = ys.reduce((s, v) => s + (v - my) ** 2, 0);
+      const r2 = ssTot > 0 ? 1 - ssRes / ssTot : null;
+      return { b0, b1, r2, n: pts.length };
+    }
+
+    function upChart(id, cfg) {
+      if (charts[id]) charts[id].destroy();
+      charts[id] = new Chart(document.getElementById(id), cfg);
+    }
+
+    function renderAll(rawRows) {
+      const cleaned = cleanRows(rawRows);
+      const rows = cleaned.kept;
+      const groups = ['control', 'peer', 'group', 'mixed'];
+      const gstats = Object.fromEntries(groups.map(g => [g, groupStats(rows, g)]));
+
+      const completedCount = rawRows.filter(r => (r.flowStatus || '').toLowerCase() === 'completed').length;
+      document.getElementById('kRaw').innerText = rawRows.length;
+      document.getElementById('kClean').innerText = rows.length;
+      document.getElementById('kCompRate').innerText = rawRows.length ? `${(completedCount / rawRows.length * 100).toFixed(1)}%` : '-';
+      document.getElementById('kLow').innerText = fmt(mean(rows.map(r => toNum(r.exp_lowCount))));
+      document.getElementById('kRatio').innerText = fmt(mean(rows.map(r => toNum(r.exp_ratio))));
+      document.getElementById('kDur').innerText = fmt(mean(rows.map(r => toNum(r.exp_duration))), 1);
+
+      const labelsWithN = groups.map(g => `${g} (n=${gstats[g].n})`);
+      upChart('cGroup', {
+        type: 'bar',
+        data: { labels: labelsWithN, datasets: [{ label: '样本量', data: groups.map(g => gstats[g].n) }] },
+        options: { plugins: { title: { display: true, text: '各实验组样本量' } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } }
+      });
+
+      const byStatus = countBy(rawRows, r => r.flowStatus || 'unknown');
+      upChart('cStatus', {
+        type: 'doughnut',
+        data: { labels: Object.keys(byStatus), datasets: [{ data: Object.values(byStatus) }] },
+        options: {
+          responsive: true,
+          maintainAspectRatio: true,
+          aspectRatio: 1.8,
+          cutout: '58%',
+          plugins: {
+            title: { display: true, text: '流程状态分布(flowStatus)' },
+            legend: { position: 'bottom' }
+          }
+        }
+      });
+
+      upChart('cLow', {
+        type: 'bar',
+        data: { labels: labelsWithN, datasets: [{ label: 'lowCount 均值', data: groups.map(g => gstats[g].low) }] },
+        options: { plugins: { title: { display: true, text: '各组 lowCount 均值（固定0-8）' } }, scales: { y: { min: 0, max: 8 } } }
+      });
+      upChart('cRatio', {
+        type: 'bar',
+        data: { labels: labelsWithN, datasets: [{ label: 'ratio 均值', data: groups.map(g => gstats[g].ratio) }] },
+        options: { plugins: { title: { display: true, text: '各组 ratio 均值（固定0-1）' } }, scales: { y: { min: 0, max: 1 } } }
+      });
+      const maxDurRaw = document.getElementById('maxDur').value.trim();
+      const maxDur = maxDurRaw === '' ? 600 : Number(maxDurRaw);
+      upChart('cDur', {
+        type: 'bar',
+        data: { labels: labelsWithN, datasets: [{ label: 'duration 均值(秒)', data: groups.map(g => gstats[g].duration) }] },
+        options: { plugins: { title: { display: true, text: `各组 duration 均值（固定0-${maxDur}）` } }, scales: { y: { min: 0, max: maxDur } } }
+      });
+      upChart('cTagged', {
+        type: 'bar',
+        data: { labels: labelsWithN, datasets: [{ label: 'taggedLowChosen 均值', data: groups.map(g => gstats[g].tagged) }] },
+        options: { plugins: { title: { display: true, text: '各组 taggedLowChosen 均值（固定0-8）' } }, scales: { y: { min: 0, max: 8 } } }
+      });
+
+      const postOverall = ['control', 'experiment'].map(t => {
+        const s = rows.filter(r => (r.groupType || '').toLowerCase() === t);
+        const vals = s.map(r => {
+          const arr = Array.from({ length: 20 }, (_, i) => toNum(r[`post_q${i + 1}`]));
+          return mean(arr);
+        });
+        return { t, n: s.length, m: mean(vals) };
+      });
+      upChart('cPostOverall', {
+        type: 'bar',
+        data: { labels: postOverall.map(x => `${x.t} (n=${x.n})`), datasets: [{ label: '后测总体均值', data: postOverall.map(x => x.m) }] },
+        options: { plugins: { title: { display: true, text: '后测总体评分（groupType）' } }, scales: { y: { min: 1, max: 7 } } }
+      });
+
+      const tq = document.querySelector('#tblQuality tbody');
+      const reasonRows = Object.entries(cleaned.reasons).sort((a, b) => b[1] - a[1]);
+      tq.innerHTML = (reasonRows.length ? reasonRows : [['无', 0]]).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+
+      const td = document.querySelector('#tblDesc tbody');
+      td.innerHTML = groups.map(g => `
+        <tr>
+          <td>${g}</td>
+          <td>${gstats[g].n}</td>
+          <td>${fmt(gstats[g].low, 2)}</td>
+          <td>${fmt(gstats[g].ratio, 2)}</td>
+          <td>${fmt(gstats[g].duration, 2)}</td>
+          <td>${fmt(gstats[g].tagged, 2)}</td>
+        </tr>
+      `).join('');
+
+      const controlLow = rows.filter(r => r.groupType === 'control').map(r => toNum(r.exp_lowCount));
+      const expLow = rows.filter(r => r.groupType === 'experiment').map(r => toNum(r.exp_lowCount));
+      const h1d = cohenD(expLow, controlLow);
+
+      const anova = anovaOneWay(groups.map(g => rows.filter(r => r.group === g).map(r => toNum(r.exp_lowCount))));
+
+      const constructs = rows.map(r => ({ ratio: toNum(r.exp_ratio), ...buildConstruct(r) }));
+      const reg = linReg(
+        constructs.map(x => x.ratio),
+        constructs.map(x => x.socialNormMotive)
+      );
+
+      const expItems = rows.filter(r => (r.post_version || '').toLowerCase() === 'experiment')
+        .map(r => Array.from({ length: 20 }, (_, i) => toNum(r[`post_q${i + 1}`])));
+      const ctrlItems = rows.filter(r => (r.post_version || '').toLowerCase() === 'control')
+        .map(r => Array.from({ length: 17 }, (_, i) => toNum(r[`post_q${i + 1}`])));
+      const alphaExp = cronbachAlpha(expItems);
+      const alphaCtrl = cronbachAlpha(ctrlItems);
+
+      const tm = document.querySelector('#tblMethod tbody');
+      tm.innerHTML = `
+        <tr><td>H1（实验 vs 对照）</td><td>exp_lowCount</td><td>Cohen's d = ${fmt(h1d, 3)}</td><td>建议配合 t 检验与CI报告</td></tr>
+        <tr><td>H2（四组差异）</td><td>exp_lowCount</td><td>${anova ? `F(${anova.dfb},${anova.dfw})=${fmt(anova.F,3)}, η²=${fmt(anova.eta2,3)}` : '-'}</td><td>建议在 R/SPSS 做 ANOVA + 事后比较</td></tr>
+        <tr><td>H3（机制）</td><td>ratio ~ 社会规范动机</td><td>${reg ? `β=${fmt(reg.b1,3)}, R²=${fmt(reg.r2,3)}, n=${reg.n}` : '-'}</td><td>建议做分步回归/中介模型</td></tr>
+        <tr><td>量表信度</td><td>post_q*</td><td>α(experiment)=${fmt(alphaExp,3)}；α(control)=${fmt(alphaCtrl,3)}</td><td>0.7+通常可接受（视研究领域）</td></tr>
+      `;
+    }
+
+    async function loadAndRender() {
+      const status = document.getElementById('status');
+      const sheetId = parseSheetInput(document.getElementById('sheetInput').value);
+      const gid = document.getElementById('gidInput').value.trim() || '0';
+      status.innerHTML = '<span class="status-warn">加载中...</span>';
+      try {
+        const rows = await loadRows(sheetId, gid);
+        renderAll(rows);
+        status.innerHTML = `<span class="status-ok">加载成功</span>（${new Date().toLocaleString()}，共 ${rows.length} 行）`;
+      } catch (e) {
+        status.innerHTML = `<span class="status-bad">加载失败：${e.message}</span>`;
+      }
+    }
+
+    document.getElementById('btnLoad').addEventListener('click', loadAndRender);
+    document.getElementById('btnAuto').addEventListener('click', () => {
+      const btn = document.getElementById('btnAuto');
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+        btn.innerText = '开启自动刷新(60s)';
+      } else {
+        timer = setInterval(loadAndRender, 60000);
+        btn.innerText = '关闭自动刷新';
+        loadAndRender();
+      }
+    });
+
+    loadAndRender();
+  </script>
+</body>
+</html>
